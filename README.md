@@ -215,7 +215,8 @@ tuotteella voi olla useita ostoja.
   toteutunut kertaakaan. Vaatii 14 päivää hintoja. Oma toimiva tavoite jätetään rauhaan.
 - **Säästön tarkistus** (`recheck_purchase_refs`, kerran päivässä): jos hintoja oli ennen ostoa alle 14 päivältä,
   tavallinen hinta saattoi olla alehinta. Se lasketaan uudelleen myös 30 päivältä oston jälkeen, kun niistä on kertynyt
-  vähintään 14. Käsin muutettua hintaa ei muuteta. Alkuperäinen jää kenttään `purchases.ref_first_cents`.
+  vähintään 14. Jos hintoja oli tarpeeksi, mutta pitkä ale oli jo painanut tavallisen hinnan alas ja hinta nousi oston
+  jälkeen, käytetään pienempää mediaaneista 90 pv ennen ja 30 pv jälkeen. Käsin muutettua hintaa ei muuteta. Alkuperäinen jää kenttään `purchases.ref_first_cents`.
 - **Ostosten arvio** (`purchase_reviews`, `web/src/lib/purchase-review.ts`): maksettu hinta verrattuna alimpaan 90 päivää
   ennen ja 30 päivää jälkeen, esim. *Halvin hetki, nyt 80 € kalliimpi*.
 - **Kauppojen nimet**: ostoksissa sama kauppa kirjoitetaan aina samoin (`unify_purchase_shops`).
