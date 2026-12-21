@@ -860,7 +860,7 @@ function PurchasePanel({ item, onSaved }: { item: WishSummary; onSaved: () => vo
         )}
         {current?.ref_first_cents != null && (
           <p class="meta num">
-            Tavallinen hinta tarkistettiin oston jälkeen (ensin {eur(current.ref_first_cents)}), koska hintoja ennen ostoa oli vain vähän.
+            Tavallinen hinta tarkistettiin oston jälkeen (ensin {eur(current.ref_first_cents)}), koska alennus oli kestänyt pitkään tai hintoja oli vain vähän.
           </p>
         )}
         {/* "Earlier" is told by the line below, with the day and the shop. */}
