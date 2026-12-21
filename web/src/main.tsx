@@ -1,14 +1,25 @@
 import "./lib/share-target.ts"; // must run before the router reads the URL
 import { render } from "preact";
+import type { Session } from "@supabase/supabase-js";
 import { App } from "./app.tsx";
-import { supabase } from "./lib/supabase.ts";
+import { storedSession, supabase } from "./lib/supabase.ts";
+import { clearCache } from "./lib/cache.ts";
 import { session } from "./lib/store.ts";
 import { watchForUpdates } from "./lib/version.ts";
 import "./styles.css";
 
-supabase.auth.getSession().then(({ data }) => (session.value = data.session));
-supabase.auth.onAuthStateChange((_event, s) => {
+session.value = storedSession() ?? undefined;
+
+function setSession(s: Session | null) {
+  // No session but one still saved: the token could not be renewed (offline). Stay in; a real sign-out or a
+  // rejected token removes the saved one.
+  if (!s && storedSession()) return;
   session.value = s;
+  if (!s) clearCache();
+}
+supabase.auth.getSession().then(({ data }) => setSession(data.session));
+supabase.auth.onAuthStateChange((_event, s) => {
+  setSession(s);
   // Drop ?code=… left by the PKCE magic-link redirect.
   if (location.search.includes("code=")) history.replaceState(null, "", location.pathname + location.hash);
 });

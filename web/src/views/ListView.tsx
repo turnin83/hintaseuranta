@@ -7,6 +7,7 @@ import { qtyPrefix, savingsOf, totalSaved } from "../lib/purchases.ts";
 import { loadPurchases } from "../lib/purchase-log.ts";
 import { assessDeal, type DealAssessment, TIERS } from "../lib/deals.ts";
 import { countTags, hasTag } from "../lib/tags.ts";
+import { useCached } from "../lib/cache.ts";
 import { dataVersion, session } from "../lib/store.ts";
 import { TopBar } from "../components/chrome.tsx";
 import { CampaignBadge } from "../components/CampaignBadge.tsx";
@@ -15,6 +16,7 @@ import { IconAlert, IconArrowDown, IconArrowUp, IconCheck, IconExternal, IconPlu
 
 type Mode = "list" | "groups";
 type Density = "cards" | "compact";
+type TrendRow = { wish_item_id: string; mins: number[] };
 const UNTAGGED = "\u0000untagged";
 const NO_HINTAOPAS = "\u0000no-hintaopas"; // items without a hintaopas.fi link (no price history)
 
@@ -43,7 +45,9 @@ function usePref<T extends string>(name: string, initial: T): [T, (v: T) => void
 }
 
 export function ListView() {
-  const [items, setItems] = useState<WishSummary[] | null>(null);
+  // Cached: the previous list shows at once while the new one loads.
+  const [items, setItems] = useCached<WishSummary[] | null>("list-items", null);
+  const [refreshing, setRefreshing] = useState(true);
   const [showInactive, setShowInactive] = useState(false);
   const [showPurchased, setShowPurchased] = useState(false);
   const [savedTotal, setSavedTotal] = useState(0);
@@ -52,40 +56,51 @@ export function ListView() {
   const [tag, setTag] = usePref<string>("list-tag", "");
   const [density, setDensity] = usePref<Density>("list-density", "cards");
   const [query, setQuery] = useState("");
-  const [trend, setTrend] = useState<Map<string, number[]>>(new Map());
-  const [withHintaopas, setWithHintaopas] = useState<Set<string> | null>(null);
+  const [trendRows, setTrendRows] = useCached<TrendRow[]>("list-trend", []);
+  const [hintaopasIds, setHintaopasIds] = useCached<string[] | null>("list-hintaopas", null);
   const [shopKey, setShopKey] = usePref<string>("list-shop", "");
-  const [seriesRows, setSeriesRows] = useState<ShopSeriesRow[]>([]);
-  const [shops, setShops] = useState<Pick<Shop, "domain" | "name" | "strategy">[]>([]);
+  const [seriesRows, setSeriesRows] = useCached<ShopSeriesRow[]>("list-series", []);
+  const [shops, setShops] = useCached<Pick<Shop, "domain" | "name" | "strategy">[]>("list-shops", []);
 
   useEffect(() => {
-    supabase
-      .from("v_wish_summary")
-      .select("*")
-      .order("priority")
-      .order("name")
-      .then(({ data, error }) => {
-        if (error) setError(error.message);
-        else setItems(data as WishSummary[]);
-      });
+    let current = true;
+    load(() => current).catch((e) => current && setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => current && setRefreshing(false));
+    return () => { current = false; };
+  }, [dataVersion.value]);
+
+  async function load(isCurrent: () => boolean) {
+    setRefreshing(true);
+    setError(null);
+    // Without a valid token the API would answer with empty lists, which must not replace the saved ones.
+    const { data: auth } = await supabase.auth.getSession();
+    if (!isCurrent()) return;
+    if (!auth.session) throw new Error("Ei yhteyttä. Hinnat ovat viime käynniltä.");
+
     // Any hintaopas link counts: one whose shops are all followed directly is switched off after its first
     // fetch, which already stored the price history.
     supabase.from("product_links").select("wish_item_id, shops!inner(domain)").eq("shops.domain", "hintaopas.fi")
-      .then(({ data }) => setWithHintaopas(new Set((data ?? []).map((l) => l.wish_item_id as string))));
+      .then(({ data }) => isCurrent() && data && setHintaopasIds([...new Set(data.map((l) => l.wish_item_id as string))]));
     // All purchases count, also those of items put back on the wish list to buy again.
-    loadPurchases().then((rows) => setSavedTotal(totalSaved(rows)));
-    supabase.from("v_item_trend").select("wish_item_id, mins").then(({ data }) => {
-      setTrend(new Map(((data ?? []) as { wish_item_id: string; mins: number[] }[]).map((r) => [r.wish_item_id, r.mins])));
-    });
+    loadPurchases().then((rows) => isCurrent() && setSavedTotal(totalSaved(rows)));
+    supabase.from("v_item_trend").select("wish_item_id, mins")
+      .then(({ data }) => isCurrent() && data && setTrendRows(data as TrendRow[]));
     Promise.all([
       allRows<ShopSeriesRow>((a, b) => supabase.from("v_series").select(SERIES_COLS).eq("tracked", true).range(a, b)),
       supabase.from("shops").select("domain, name, strategy"),
     ]).then(([rows, sh]) => {
-      setSeriesRows(rows);
-      setShops((sh.data ?? []) as Pick<Shop, "domain" | "name" | "strategy">[]);
+      if (!isCurrent()) return;
+      if (rows.length) setSeriesRows(rows); // empty also when the request failed
+      if (sh.data) setShops(sh.data as Pick<Shop, "domain" | "name" | "strategy">[]);
     });
-  }, [dataVersion.value]);
+    const { data, error } = await supabase.from("v_wish_summary").select("*").order("priority").order("name");
+    if (!isCurrent()) return;
+    if (error) throw new Error(error.message);
+    setItems(data as WishSummary[]);
+  }
 
+  const trend = useMemo(() => new Map(trendRows.map((r) => [r.wish_item_id, r.mins])), [trendRows]);
+  const withHintaopas = useMemo(() => hintaopasIds && new Set(hintaopasIds), [hintaopasIds]);
   const shopIndex = useMemo(() => indexShops(seriesRows, shops), [seriesRows, shops]);
   const activeShop = shopIndex.options.find((o) => o.key === shopKey) ?? null; // a vanished shop falls back to "all"
   const shop: ShopCtx | null = useMemo(() => {
@@ -215,7 +230,7 @@ export function ListView() {
           </div>
           <p class="meta">
             {shop && <>{shopDeals > 0 ? `${shopDeals} ${shopDeals === 1 ? "tarjous" : "tarjousta"} kaupassa ${shop.name} · ` : `Ei tarjouksia kaupassa ${shop.name} · `}</>}
-            Viimeisin haku {ago(lastFetch)}
+            Viimeisin haku {ago(lastFetch)}{refreshing && " · päivitetään…"}
           </p>
         </div>
       )}

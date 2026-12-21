@@ -158,6 +158,11 @@ terveysvahti alla). Julkisessa repossa Actions-ajot ovat ilmaisia.
 3. Asetukset → **Salli ilmoitukset** → **Testaa ilmoitus**.
 4. Lisää tuotteita: liitä linkki tai jaa se kaupan sivulta Hinnat-sovellukseen (Android; iOS ei tue Web Share Targetia).
 
+## Nopea avaus
+
+Toivelista näyttää heti edellisen kerran listan ja päivittää sen taustalla (*päivitetään…*). Lista tallentuu
+laitteelle käyttäjäkohtaisesti (`web/src/lib/cache.ts`) ja poistuu uloskirjautuessa.
+
 ## Tarjoukset nyt
 
 Välilehti listaa tuotteet, joiden paras saatavilla oleva hinta on vähintään 5 / 10 / 20 % alle
