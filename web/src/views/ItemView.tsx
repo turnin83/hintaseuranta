@@ -6,6 +6,7 @@ import { asBought, type PurchaseRow, qtyOf, qtyPrefix, savingsOf, spentOf } from
 import { loadReviews } from "../lib/purchase-log.ts";
 import { type PurchaseReview, reviewPurchase } from "../lib/purchase-review.ts";
 import { type DailyLow, describeSuggestion, suggestTarget, TARGET_DAYS, targetWarning } from "../lib/targets.ts";
+import { describeLongSale, longSale, type LongSaleRow } from "../lib/long-sales.ts";
 import { go } from "../lib/router.ts";
 import { dataVersion, refreshUnread, toast } from "../lib/store.ts";
 import { TopBar } from "../components/chrome.tsx";
@@ -45,6 +46,7 @@ export function ItemView({ id }: { id: string }) {
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
   const [lowest, setLowest] = useState<LowPoint | null>(null);
   const [lows, setLows] = useState<DailyLow[]>([]);
+  const [longRow, setLongRow] = useState<LongSaleRow | undefined>();
   const [suggestHintaFi] = useState(() => takeSuggestHintaFi(id));
   const [range, setRange] = useState<(typeof RANGES)[number]["key"]>("30");
   const [missing, setMissing] = useState(false);
@@ -121,6 +123,7 @@ export function ItemView({ id }: { id: string }) {
   // Daily lowest prices for the target suggestion.
   useEffect(() => {
     if (links.length === 0) return setLows([]);
+    supabase.rpc("long_sales", { p_item: id }).then(({ data }) => setLongRow(((data ?? []) as LongSaleRow[])[0]));
     const now = Date.now();
     supabase.rpc("item_daily_lows", {
       p_item: id,
@@ -158,6 +161,7 @@ export function ItemView({ id }: { id: string }) {
   });
   const activeLinks = links.filter((l) => l.active);
   const deal = assessDeal(item, series.reduce((n, s) => n + s.obs_count, 0));
+  const long = longSale(item, longRow);
   const failingLinks = activeLinks.filter((l) => l.last_status && l.last_status !== "ok").length;
   const colorOf = new Map(chartSeries.map((s) => [s.key, s.colorVar]));
   const linkById = new Map(links.map((l) => [l.id, l]));
@@ -239,6 +243,7 @@ export function ItemView({ id }: { id: string }) {
                   {deal.reasons.join(", ")}{deal.lowConfidence ? " (vähän historiaa)" : ""}
                 </p>
               )}
+              {long && <p class="meta num" style="margin-top:6px">{describeLongSale(long)}</p>}
               {deal.warnings.map((w) => (
                 <p class="claim-warn" key={w}><IconAlert width={16} height={16} /><span>{w}</span></p>
               ))}

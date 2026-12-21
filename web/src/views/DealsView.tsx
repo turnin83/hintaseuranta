@@ -6,6 +6,7 @@ import type { WishSummary } from "../lib/types.ts";
 import { ago, eur } from "../lib/format.ts";
 import { dataVersion } from "../lib/store.ts";
 import { assessDeal, type DealAssessment, isDeal, type Tier, TIERS } from "../lib/deals.ts";
+import { describeLongSale, type LongSale, longSale, type LongSaleRow } from "../lib/long-sales.ts";
 import { TopBar } from "../components/chrome.tsx";
 import { CampaignBadge } from "../components/CampaignBadge.tsx";
 import { IconAlert, IconArrowDown, IconCheck, IconExternal } from "../components/icons.tsx";
@@ -18,14 +19,18 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "buy", label: "Ostosuositukset" },
 ];
 
-type Deal = { item: WishSummary; a: DealAssessment };
+type Deal = { item: WishSummary; a: DealAssessment; long: LongSale | null };
 
 export function DealsView() {
   const [items, setItems] = useState<WishSummary[] | null>(null);
   const [obsByItem, setObsByItem] = useState<Map<string, number>>(new Map());
+  const [longRows, setLongRows] = useState<Map<string, LongSaleRow>>(new Map());
   const [filter, setFilter] = useState<Filter>("all");
 
   useEffect(() => {
+    supabase.rpc("long_sales").then(({ data }) =>
+      setLongRows(new Map(((data ?? []) as LongSaleRow[]).map((r) => [r.wish_item_id, r])))
+    );
     Promise.all([
       supabase.from("v_wish_summary").select("*").eq("active", true),
       supabase.from("v_series").select("wish_item_id, obs_count"),
@@ -40,21 +45,22 @@ export function DealsView() {
   }, [dataVersion.value]);
 
   const all: Deal[] = (items ?? [])
-    .map((item) => ({ item, a: assessDeal(item, obsByItem.get(item.id) ?? 0) }))
-    .filter((d) => isDeal(d.a))
-    .sort((x, y) => y.a.score - x.a.score);
+    .map((item) => ({ item, a: assessDeal(item, obsByItem.get(item.id) ?? 0), long: longSale(item, longRows.get(item.id)) }))
+    .filter((d) => isDeal(d.a) || d.long)
+    .sort((x, y) => y.a.score - x.a.score || (y.long?.pct ?? 0) - (x.long?.pct ?? 0));
 
-  const shown = all.filter(({ a }) =>
+  const shown = all.filter(({ a, long }) =>
     filter === "all" ? true
       : filter === "buy" ? a.recommendation === "buy"
-      : (a.discountPct ?? 0) >= Number(filter)
+      : Math.max(a.discountPct ?? 0, long?.pct ?? 0) >= Number(filter)
   );
   const buyCount = all.filter((d) => d.a.recommendation === "buy").length;
 
-  // Sections by tier; target / all-time-low hits without a % discount go last.
-  const sections: { key: Tier | "other"; heading: string; deals: Deal[] }[] = [
+  // Sections by tier; long sales whose discount no longer shows, then target / all-time-low hits without a % discount go last.
+  const sections: { key: Tier | "long" | "other"; heading: string; deals: Deal[] }[] = [
     ...TIERS.map((t) => ({ key: t.tier, heading: t.heading, deals: shown.filter((d) => d.a.tier === t.tier) })),
-    { key: "other" as const, heading: "Tavoitehinnassa tai historian alimmillaan", deals: shown.filter((d) => d.a.tier == null) },
+    { key: "long" as const, heading: "Pitkät alet · halpa jo yli kaksi viikkoa", deals: shown.filter((d) => d.a.tier == null && d.long) },
+    { key: "other" as const, heading: "Tavoitehinnassa tai historian alimmillaan", deals: shown.filter((d) => d.a.tier == null && !d.long) },
   ].filter((s) => s.deals.length > 0);
 
   return (
@@ -98,7 +104,7 @@ export function DealsView() {
   );
 }
 
-function DealCard({ deal: { item: i, a } }: { deal: Deal }) {
+function DealCard({ deal: { item: i, a, long } }: { deal: Deal }) {
   const tierLabel = TIERS.find((t) => t.tier === a.tier)?.label;
   return (
     <div class={`card deal-card tier-${a.tier ?? "none"}`}>
@@ -126,6 +132,7 @@ function DealCard({ deal: { item: i, a } }: { deal: Deal }) {
           </p>
         )}
         {!a.recommendation && a.reasons.length > 0 && <p class="meta">{tierLabel ? `${tierLabel}: ` : ""}{a.reasons.join(", ")}</p>}
+        {long && <p class="meta num">{describeLongSale(long)}</p>}
         {a.warnings.map((w) => (
           <p class="claim-warn" key={w}><IconAlert width={16} height={16} /><span>{w}</span></p>
         ))}

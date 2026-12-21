@@ -170,6 +170,11 @@ tavallisen hinnan, alittaa tavoitehinnan tai on kaikkien aikojen alin (vähintä
 Järjestys: suurin alennus ensin, tavoitteen alitus ja alin koskaan nostavat. Vertailu tehdään omaan
 historiaan, ei kaupan ilmoittamaan "ennen"-hintaan.
 
+**Pitkät alet** (`long_sales`, `web/src/lib/long-sales.ts`): yli kaksi viikkoa kestänyt ale muuttuu itse tavalliseksi
+hinnaksi, ja alennus katoaisi näkyvistä. Tarjoukset ja tuotesivu kertovat silloin, paljonko hinta on alle aiemman
+tason ja kuinka kauan. Merkintä ei anna ostosuositusta eikä tee hälytyksiä: hinta on voinut laskea myös pysyvästi.
+Kun halpa hinta on kestänyt yli puolet 90 päivästä, se on uusi hintataso ja merkintä poistuu.
+
 ## Kampanjat (Black Friday ym.)
 
 Asetukset → **Kampanjat**: kampanjan aikana hinnat haetaan tiheämmin (oletus tunnin välein), muulloin
