@@ -11,7 +11,8 @@ import { type Campaign, fiDate, intervalLabel, isRunning, refreshCampaigns, runn
 import { restoreItem, TRASH_DAYS } from "../lib/trash.ts";
 import { eur } from "../lib/format.ts";
 import { asBought, qtyPrefix, savingsOf, spentOf } from "../lib/purchases.ts";
-import { type LoggedPurchase, loadPurchases } from "../lib/purchase-log.ts";
+import { type LoggedPurchase, loadPurchases, loadReviews } from "../lib/purchase-log.ts";
+import { type PurchaseReview, reviewPurchase } from "../lib/purchase-review.ts";
 import { RulesForm, rulesSummary } from "../components/RulesForm.tsx";
 import { DEFAULT_RULES, diffRules, mergeRules, type Rules } from "@shared/rules.ts";
 
@@ -544,9 +545,11 @@ function localDay(iso: string): string {
 
 function PurchasesSection() {
   const [items, setItems] = useState<LoggedPurchase[]>([]);
+  const [reviews, setReviews] = useState<Map<number, PurchaseReview>>(new Map());
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   useEffect(() => {
     loadPurchases().then(setItems);
+    loadReviews().then(setReviews);
     supabase.from("campaigns").select("*").order("starts_on").then(({ data }) => setCampaigns((data ?? []) as Campaign[]));
   }, [dataVersion.value]);
   if (items.length === 0) return null;
@@ -554,6 +557,9 @@ function PurchasesSection() {
   const saved = (i: LoggedPurchase) => Math.max(0, savingsOf(asBought(i)) ?? 0);
   const total = items.reduce((n, i) => n + saved(i), 0);
   const spent = items.reduce((n, i) => n + spentOf(asBought(i)), 0);
+  const verdicts = new Map(items.map((i) => [i.id, reviewPurchase(i.price_cents, i.purchased_at, reviews.get(i.id))]));
+  const judged = items.filter((i) => verdicts.get(i.id));
+  const best = judged.filter((i) => verdicts.get(i.id)!.kind === "best").length;
   const byCampaign = campaigns
     .map((c) => {
       const inIt = items.filter((i) => { const d = localDay(i.purchased_at); return c.starts_on <= d && d <= c.ends_on; });
@@ -569,6 +575,9 @@ function PurchasesSection() {
         <span class="muted"> · {items.length} {items.length === 1 ? "ostos" : "ostosta"}, yhteensä {eur(spent)}</span>
       </p>
       <p class="meta">Säästö verrattuna tuotteen tavalliseen hintaan ostohetkellä.</p>
+      {judged.length > 0 && (
+        <p class="num">{best}/{judged.length} ostosta parhaaseen aikaan (90 pv ennen ja 30 pv jälkeen).</p>
+      )}
       {byCampaign.length > 0 && (
         <div class="stack-sm">
           {byCampaign.map(({ c, count, saved: s }) => (
@@ -593,6 +602,7 @@ function PurchasesSection() {
                     {i.seller ?? ""} · {new Date(i.purchased_at).toLocaleDateString("fi-FI")}{i.open ? "" : " · taas toivelistalla"}
                   </span>
                 </span>
+                {verdicts.get(i.id) && <span class="row-review num">{verdicts.get(i.id)!.text}</span>}
               </span>
             </a>
           ))}

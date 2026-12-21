@@ -1,5 +1,6 @@
 import { allRows, supabase } from "./supabase.ts";
 import type { PurchaseRow } from "./purchases.ts";
+import type { PurchaseReview } from "./purchase-review.ts";
 
 /** A purchase with its item; `open` = the item is still marked bought by it (not back on the wish list). */
 export type LoggedPurchase = PurchaseRow & { name: string; open: boolean };
@@ -16,4 +17,10 @@ export async function loadPurchases(): Promise<LoggedPurchase[]> {
     name: w.name,
     open: w.purchased_at != null && Date.parse(w.purchased_at) === Date.parse(r.purchased_at),
   }));
+}
+
+/** Reviews by purchase id, of one item or all. Empty if the database does not have them yet. */
+export async function loadReviews(itemId?: string): Promise<Map<number, PurchaseReview>> {
+  const { data } = await supabase.rpc("purchase_reviews", itemId ? { p_item: itemId } : {});
+  return new Map(((data ?? []) as PurchaseReview[]).map((r) => [r.purchase_id, r]));
 }

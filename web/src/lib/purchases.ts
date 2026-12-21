@@ -34,6 +34,8 @@ export type PurchaseRow = {
   qty: number;
   seller: string | null;
   ref_cents: number | null;
+  /** The usual price first stored, when the later check changed it (SQL: recheck_purchase_refs). */
+  ref_first_cents?: number | null;
 };
 
 /** A log row in the shape the helpers above take. */

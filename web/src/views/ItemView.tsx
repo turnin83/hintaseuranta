@@ -3,6 +3,9 @@ import { invoke, supabase } from "../lib/supabase.ts";
 import type { AlertEvent, ProductLink, Series, WishSummary } from "../lib/types.ts";
 import { AVAILABILITY, PRIORITY, ago, centsToInput, eur, hostOf, parseEurInput } from "../lib/format.ts";
 import { asBought, type PurchaseRow, qtyOf, qtyPrefix, savingsOf, spentOf } from "../lib/purchases.ts";
+import { loadReviews } from "../lib/purchase-log.ts";
+import { type PurchaseReview, reviewPurchase } from "../lib/purchase-review.ts";
+import { type DailyLow, describeSuggestion, suggestTarget, TARGET_DAYS, targetWarning } from "../lib/targets.ts";
 import { go } from "../lib/router.ts";
 import { dataVersion, refreshUnread, toast } from "../lib/store.ts";
 import { TopBar } from "../components/chrome.tsx";
@@ -41,6 +44,7 @@ export function ItemView({ id }: { id: string }) {
   const [points, setPoints] = useState<ChartPoint[]>([]);
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
   const [lowest, setLowest] = useState<LowPoint | null>(null);
+  const [lows, setLows] = useState<DailyLow[]>([]);
   const [suggestHintaFi] = useState(() => takeSuggestHintaFi(id));
   const [range, setRange] = useState<(typeof RANGES)[number]["key"]>("30");
   const [missing, setMissing] = useState(false);
@@ -112,6 +116,17 @@ export function ItemView({ id }: { id: string }) {
         const l = rows[0] ? links.find((x) => x.id === rows[0].product_link_id) : undefined;
         setLowest(lowestBetween(rows, 0, Date.now() + DAY, (r) => r.seller || l?.shops?.name || l?.shops?.domain || null));
       });
+  }, [links]);
+
+  // Daily lowest prices for the target suggestion.
+  useEffect(() => {
+    if (links.length === 0) return setLows([]);
+    const now = Date.now();
+    supabase.rpc("item_daily_lows", {
+      p_item: id,
+      p_from: new Date(now - TARGET_DAYS * DAY).toISOString(),
+      p_to: new Date(now + DAY).toISOString(),
+    }).then(({ data }) => setLows((data ?? []) as DailyLow[]));
   }, [links]);
 
   useEffect(() => {
@@ -259,6 +274,7 @@ export function ItemView({ id }: { id: string }) {
             <dd class="num">{item.target_price_cents != null ? eur(item.target_price_cents) : "–"}</dd>
           </div>
         </dl>
+        {!item.purchased_at && <TargetHint item={item} lows={lows} onSaved={reload} />}
       </div>
 
       {links.length > 0 && (hasHistory ? (
@@ -406,7 +422,7 @@ export function ItemView({ id }: { id: string }) {
       )}
 
       <div>
-        <EditPanel item={item} onSaved={reload} />
+        <EditPanel lows={lows} item={item} onSaved={reload} />
         <RulesPanel item={item} onSaved={reload} />
         <details class="panel" open={links.length === 0 || wrongLinks.size > 0}>
           <summary>
@@ -520,17 +536,51 @@ function LinkRow({ link: l, why, onChange }: { link: ProductLink; why?: string[]
   );
 }
 
-function EditPanel({ item, onSaved }: { item: WishSummary; onSaved: () => void }) {
+/** Under the target: a price that has really been reached, one tap to take it, and a warning of a hopeless target. */
+function TargetHint({ item, lows, onSaved }: { item: WishSummary; lows: DailyLow[]; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const target = item.target_price_cents;
+  const warning = target != null ? targetWarning(target, lows, item.usual_cents) : null;
+  const s = suggestTarget(lows, item.usual_cents);
+  // A working target of the user's own is left in peace.
+  if (target != null && !warning) return null;
+  if (!warning && !s) return null;
+  const take = async () => {
+    setBusy(true);
+    const { error } = await supabase.from("wish_items").update({ target_price_cents: s!.cents }).eq("id", item.id);
+    setBusy(false);
+    if (error) return toast(error.message);
+    toast(`Tavoite on nyt ${eur(s!.cents)}`);
+    onSaved();
+  };
+  return (
+    <div class="stack-sm target-hint">
+      {warning && <p class="claim-warn"><IconAlert width={16} height={16} /><span class="num">{warning}</span></p>}
+      {s && (
+        <>
+          <p class="meta num">Ehdotus tavoitteeksi {eur(s.cents)}. {describeSuggestion(s)}</p>
+          <button class="btn small" style="align-self:flex-start" disabled={busy} onClick={take}>Aseta tavoitteeksi {eur(s.cents)}</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function EditPanel({ item, lows, onSaved }: { item: WishSummary; lows: DailyLow[]; onSaved: () => void }) {
   const [name, setName] = useState(item.name);
   const [tags, setTags] = useState<string[]>(item.tags);
   const [target, setTarget] = useState(centsToInput(item.target_price_cents));
   const [priority, setPriority] = useState(item.priority);
   const [notes, setNotes] = useState(item.notes ?? "");
   const [active, setActive] = useState(item.active);
-  // Target price suggestions from history (whole euros): the lowest seen, and 15 % under the usual price.
+  // Target price suggestions from history (whole euros, rounded up so that the price seen hits the target):
+  // a price reached now and then, and the lowest seen.
+  const realistic = suggestTarget(lows, item.usual_cents);
+  const typed = parseEurInput(target);
+  const targetNote = typed != null ? targetWarning(typed, lows, item.usual_cents) : null;
   const suggestions = [
-    item.min_all_cents != null ? { label: "Alin hinta", cents: Math.floor(item.min_all_cents / 100) * 100 } : null,
-    item.usual_cents != null ? { label: "Tavallinen −15 %", cents: Math.floor((item.usual_cents * 0.85) / 100) * 100 } : null,
+    realistic ? { label: "Realistinen", cents: realistic.cents } : null,
+    item.min_all_cents != null ? { label: "Alin hinta", cents: Math.ceil(item.min_all_cents / 100) * 100 } : null,
   ].filter((x): x is { label: string; cents: number } => x != null && x.cents > 0)
     .filter((x, i, a) => a.findIndex((y) => y.cents === x.cents) === i);
   const [busy, setBusy] = useState(false);
@@ -585,6 +635,7 @@ function EditPanel({ item, onSaved }: { item: WishSummary; onSaved: () => void }
             ))}
           </div>
         )}
+        {targetNote && <p class="claim-warn"><IconAlert width={16} height={16} /><span class="num">{targetNote}</span></p>}
         <div class="field">
           <label for="edit-tags"><span>Tagit</span></label>
           <TagInput id="edit-tags" value={tags} onChange={setTags} />
@@ -735,13 +786,18 @@ function PurchasePanel({ item, onSaved }: { item: WishSummary; onSaved: () => vo
   const [level, setLevel] = useState<PriceLevel | null>(null);
   const [editRef, setEditRef] = useState<string | null>(null);
   const [editQty, setEditQty] = useState("1");
-  const [earlier, setEarlier] = useState<PurchaseRow[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
+  const [reviews, setReviews] = useState<Map<number, PurchaseReview>>(new Map());
 
   useEffect(() => {
     if (item.purchased_at) priceLevelBefore(item.id, item.purchased_at).then(setLevel);
     supabase.from("purchases").select("*").eq("wish_item_id", item.id).order("purchased_at", { ascending: false })
-      .then(({ data }) => setEarlier(((data ?? []) as PurchaseRow[]).filter((r) => !item.purchased_at || Date.parse(r.purchased_at) !== Date.parse(item.purchased_at))));
-  }, [item.id, item.purchased_at]);
+      .then(({ data }) => setPurchases((data ?? []) as PurchaseRow[]));
+    loadReviews(item.id).then(setReviews);
+  }, [item]);
+  const isOpen = (r: PurchaseRow) => item.purchased_at != null && Date.parse(r.purchased_at) === Date.parse(item.purchased_at);
+  const current = purchases.find(isOpen);
+  const earlier = purchases.filter((r) => !isOpen(r));
 
   // Purchases made before the item went back on the wish list (bought again later).
   const earlierList = earlier.length > 0 && (
@@ -763,6 +819,7 @@ function PurchasePanel({ item, onSaved }: { item: WishSummary; onSaved: () => vo
     const n = qtyOf(item);
     const saved = savingsOf(item);
     const lowBefore = level?.low_cents != null ? { cents: level.low_cents, ts: level.low_ts!, where: level.low_shop } : null;
+    const verdict = current ? reviewPurchase(current.price_cents, current.purchased_at, reviews.get(current.id)) : null;
     const wasCheaper = lowBefore != null && item.purchased_price_cents != null &&
       item.purchased_price_cents - lowBefore.cents >= 100 && lowBefore.cents < item.purchased_price_cents * 0.99;
     const saveRef = async () => {
@@ -801,6 +858,13 @@ function PurchasePanel({ item, onSaved }: { item: WishSummary; onSaved: () => vo
         {saved != null && saved <= 0 && (
           <p class="meta num">Tavallinen hinta ostohetkellä {eur(item.purchased_ref_cents!)}{n > 1 ? "/kpl" : ""}: ei säästöä.</p>
         )}
+        {current?.ref_first_cents != null && (
+          <p class="meta num">
+            Tavallinen hinta tarkistettiin oston jälkeen (ensin {eur(current.ref_first_cents)}), koska hintoja ennen ostoa oli vain vähän.
+          </p>
+        )}
+        {/* "Earlier" is told by the line below, with the day and the shop. */}
+        {verdict && verdict.kind !== "earlier" && <p class={verdict.kind === "best" ? "reco reco-buy num" : "meta num"}>{verdict.text}.</p>}
         {wasCheaper ? (
           <p class="claim-warn">
             <IconAlert width={16} height={16} />
