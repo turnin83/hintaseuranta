@@ -574,3 +574,7 @@ html, body { overflow-x: clip; }
 .rule-line.rule-price_after_purchase::before { background: var(--warn); }
 .rule-line.rule-link_broken::before { background: var(--bad); }
 .rule-line.rule-below_target::before { border-radius: 50%; }
+
+/* Purchase review under a bought item */
+.row-review { font-size: 14px; line-height: 1.3; color: var(--text-2); }
+.target-hint { display: flex; flex-direction: column; margin-top: var(--sp-3); }

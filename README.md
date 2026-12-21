@@ -208,6 +208,18 @@ tuotteella voi olla useita ostoja.
   Asetukset → **Poistetut**: palauta tai poista pysyvästi. Ajastettu `purge-trash` poistaa yli 30 päivää
   roskakorissa olleet lopullisesti. Roskakorissa olevia ei haeta eikä niistä hälytetä.
 
+## Tavoitehinnan ehdotus, säästön tarkistus ja ostosten arvio
+
+- **Tavoitehinta** (`web/src/lib/targets.ts`): tuotesivu ehdottaa hintaa, joka on alittunut noin joka kymmenentenä
+  päivänä 90 päivän aikana (tai alinta, jos alennuksia on ollut harvemmin), ja varoittaa tavoitteesta, joka ei ole
+  toteutunut kertaakaan. Vaatii 14 päivää hintoja. Oma toimiva tavoite jätetään rauhaan.
+- **Säästön tarkistus** (`recheck_purchase_refs`, kerran päivässä): jos hintoja oli ennen ostoa alle 14 päivältä,
+  tavallinen hinta saattoi olla alehinta. Se lasketaan uudelleen myös 30 päivältä oston jälkeen, kun niistä on kertynyt
+  vähintään 14. Käsin muutettua hintaa ei muuteta. Alkuperäinen jää kenttään `purchases.ref_first_cents`.
+- **Ostosten arvio** (`purchase_reviews`, `web/src/lib/purchase-review.ts`): maksettu hinta verrattuna alimpaan 90 päivää
+  ennen ja 30 päivää jälkeen, esim. *Halvin hetki, nyt 80 € kalliimpi*.
+- **Kauppojen nimet**: ostoksissa sama kauppa kirjoitetaan aina samoin (`unify_purchase_shops`).
+
 ## Hinta laski ostoksen jälkeen
 
 Ostettua tuotetta haetaan vielä 30 päivää normaalisti (sen jälkeen kerran vuorokaudessa ilman hälytyksiä). Muita hälytyksiä ei tule, mutta jos paras hinta laskee
